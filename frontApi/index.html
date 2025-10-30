@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Usuários — Painel</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <h1>Gerenciar Usuários</h1>
+      <p class="subtitle">Front-end simples para consumir a API de usuários (GET, POST, PUT, DELETE).</p>
+    </header>
+
+    <section class="content-grid">
+      <aside class="form-card">
+        <h2 id="form-title">Cadastrar usuário</h2>
+
+        <form id="user-form" autocomplete="off">
+          <input type="hidden" id="user-id" />
+
+          <label for="nome">Nome</label>
+          <input id="nome" name="nome" required minlength="2" />
+
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" required />
+
+          <label for="altura">Altura (m)</label>
+          <input id="altura" name="altura" type="number" step="0.01" min="0" />
+
+          <label for="peso">Peso (kg)</label>
+          <input id="peso" name="peso" type="number" step="0.1" min="0" />
+
+          <div class="form-actions">
+            <button type="submit" id="submit-btn" class="btn primary">Salvar</button>
+            <button type="button" id="reset-btn" class="btn ghost">Limpar</button>
+          </div>
+        </form>
+
+        <div id="notice" class="notice" aria-live="polite"></div>
+      </aside>
+
+      <section class="table-card">
+        <div class="table-header">
+          <h2>Lista de Usuários</h2>
+          <div>
+            <button id="refresh-btn" class="btn">Atualizar</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table id="users-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Nome</th>
+                <th>Email</th>
+                <th>Altura</th>
+                <th>Peso</th>
+                <th>Ações</th>
+              </tr>
+            </thead>
+            <tbody id="users-tbody">
+              <!-- Linhas preenchidas pelo JS -->
+            </tbody>
+          </table>
+          <div id="empty-state" class="empty-state">Nenhum usuário encontrado.</div>
+        </div>
+      </section>
+    </section>
+
+    <footer class="footer">
+      <small>API base: <code id="api-base-display"></code></small>
+    </footer>
+  </main>
+
+<script>
+/*
+  Front-end consumindo endpoints:
+    GET    /usuarios
+    GET    /usuarios/:id
+    POST   /usuarios
+    PUT    /usuarios/:id
+    DELETE /usuarios/:id
+
+  Ajuste API_BASE se necessário.
+*/
+const API_BASE = 'http://localhost:9082'; // <-- altere aqui se for diferente
+document.getElementById('api-base-display').textContent = API_BASE;
+
+const form = document.getElementById('user-form');
+const submitBtn = document.getElementById('submit-btn');
+const resetBtn = document.getElementById('reset-btn');
+const usersTbody = document.getElementById('users-tbody');
+const emptyState = document.getElementById('empty-state');
+const notice = document.getElementById('notice');
+const formTitle = document.getElementById('form-title');
+const userIdInput = document.getElementById('user-id');
+const refreshBtn = document.getElementById('refresh-btn');
+
+async function apiFetch(path, opts = {}) {
+  opts.headers = opts.headers || {};
+  if (opts.body && !(opts.body instanceof FormData)) {
+    opts.headers['Content-Type'] = 'application/json';
+  }
+  try {
+    const res = await fetch(API_BASE + path, opts);
+    const text = await res.text();
+    // tenta parse json, senão devolve text
+    try { return { ok: res.ok, status: res.status, data: JSON.parse(text) }; }
+    catch { return { ok: res.ok, status: res.status, data: text }; }
+  } catch (err) {
+    return { ok: false, status: 0, error: err.message || err };
+  }
+}
+
+function showNotice(msg, type = 'info') {
+  notice.textContent = msg;
+  notice.className = 'notice ' + type;
+  setTimeout(() => {
+    notice.textContent = '';
+    notice.className = 'notice';
+  }, 4000);
+}
+
+function formatNumber(n) {
+  if (n === null || n === undefined || n === '') return '-';
+  return Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+}
+
+function buildRow(user) {
+  const tr = document.createElement('tr');
+
+  tr.innerHTML = `
+    <td data-label="ID">${user.id ?? '-'}</td>
+    <td data-label="Nome">${escapeHtml(user.nome ?? '')}</td>
+    <td data-label="Email">${escapeHtml(user.email ?? '')}</td>
+    <td data-label="Altura">${user.altura ?? '-'}</td>
+    <td data-label="Peso">${user.peso ?? '-'}</td>
+    <td data-label="Ações" class="actions">
+      <button class="btn small" data-action="view" data-id="${user.id}">Ver</button>
+      <button class="btn small ghost" data-action="edit" data-id="${user.id}">Editar</button>
+      <button class="btn small danger" data-action="delete" data-id="${user.id}">Excluir</button>
+    </td>
+  `;
+  return tr;
+}
+
+function escapeHtml(unsafe) {
+  return String(unsafe).replace(/[&<"'>]/g, function(m){
+    return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m]);
+  });
+}
+
+async function loadUsers() {
+  usersTbody.innerHTML = '';
+  emptyState.style.display = 'none';
+  const r = await apiFetch('/usuarios');
+  if (!r.ok) {
+    showNotice('Erro ao carregar usuários (status ' + r.status + ')', 'error');
+    emptyState.style.display = 'block';
+    return;
+  }
+  const users = r.data || [];
+  if (!Array.isArray(users) || users.length === 0) {
+    emptyState.style.display = 'block';
+    return;
+  }
+  users.forEach(u => usersTbody.appendChild(buildRow(u)));
+}
+
+async function fetchUser(id) {
+  const r = await apiFetch('/usuarios/' + encodeURIComponent(id));
+  if (!r.ok) {
+    showNotice('Erro ao buscar usuário (status ' + r.status + ')', 'error');
+    return null;
+  }
+  return r.data;
+}
+
+form.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  submitBtn.disabled = true;
+  const id = userIdInput.value;
+  const payload = {
+    nome: document.getElementById('nome').value.trim(),
+    email: document.getElementById('email').value.trim(),
+    altura: document.getElementById('altura').value ? Number(document.getElementById('altura').value) : null,
+    peso: document.getElementById('peso').value ? Number(document.getElementById('peso').value) : null
+  };
+
+  if (!payload.nome || !payload.email) {
+    showNotice('Nome e email são obrigatórios.', 'warning');
+    submitBtn.disabled = false;
+    return;
+  }
+
+  if (id) {
+    // update
+    const r = await apiFetch('/usuarios/' + encodeURIComponent(id), {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+    if (r.ok) {
+      showNotice('Usuário atualizado.');
+      resetForm();
+      loadUsers();
+    } else {
+      showNotice('Erro ao atualizar (status ' + r.status + ')', 'error');
+    }
+  } else {
+    // create
+    const r = await apiFetch('/usuarios', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    if (r.ok || r.status === 201) {
+      showNotice('Usuário criado.');
+      resetForm();
+      loadUsers();
+    } else {
+      showNotice('Erro ao criar (status ' + r.status + ')', 'error');
+    }
+  }
+  submitBtn.disabled = false;
+});
+
+resetBtn.addEventListener('click', () => {
+  resetForm();
+});
+
+function resetForm() {
+  userIdInput.value = '';
+  form.reset();
+  formTitle.textContent = 'Cadastrar usuário';
+  submitBtn.textContent = 'Salvar';
+  submitBtn.classList.remove('ghost');
+}
+
+usersTbody.addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button');
+  if (!btn) return;
+  const action = btn.dataset.action;
+  const id = btn.dataset.id;
+  if (!action || !id) return;
+
+  if (action === 'view') {
+    const user = await fetchUser(id);
+    if (user) {
+      // mostra no formulário (modo leitura simples)
+      userIdInput.value = user.id;
+      document.getElementById('nome').value = user.nome ?? '';
+      document.getElementById('email').value = user.email ?? '';
+      document.getElementById('altura').value = user.altura ?? '';
+      document.getElementById('peso').value = user.peso ?? '';
+      formTitle.textContent = 'Visualizando usuário (edição disponível)';
+      submitBtn.textContent = 'Salvar';
+      showNotice('Dados carregados para visualização/edição.');
+    }
+  } else if (action === 'edit') {
+    const user = await fetchUser(id);
+    if (user) {
+      userIdInput.value = user.id;
+      document.getElementById('nome').value = user.nome ?? '';
+      document.getElementById('email').value = user.email ?? '';
+      document.getElementById('altura').value = user.altura ?? '';
+      document.getElementById('peso').value = user.peso ?? '';
+      formTitle.textContent = 'Editar usuário';
+      submitBtn.textContent = 'Salvar alterações';
+      showNotice('Edite os campos e clique em salvar.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  } else if (action === 'delete') {
+    if (!confirm('Confirma exclusão do usuário ID ' + id + '?')) return;
+    const r = await apiFetch('/usuarios/' + encodeURIComponent(id), { method: 'DELETE' });
+    if (r.ok) {
+      showNotice('Usuário excluído.');
+      loadUsers();
+    } else if (r.status === 404) {
+      showNotice('Registro não encontrado.', 'warning');
+      loadUsers();
+    } else {
+      showNotice('Erro ao excluir (status ' + r.status + ')', 'error');
+    }
+  }
+});
+
+refreshBtn.addEventListener('click', loadUsers);
+
+// inicializar
+resetForm();
+loadUsers();
+</script>
+
+</body>
+</html>
